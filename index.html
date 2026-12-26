@@ -6,6 +6,9 @@
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#003366">
 <title>NS Engineers Invoice</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Carlito:ital,wght@0,400;0,700;1,400;1,700&display=swap">
 <style>
@@ -32,12 +35,14 @@
   .total { display: flex; justify-content: space-between; font-weight: 700; margin-bottom: 8px; }
   .btns { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; }
   #send { background: #0b6b3a; border-color: #0b6b3a; color: #fff; }
+  #install { display: block; width: calc(100% - 32px); max-width: 608px; margin: 16px auto 0; background: #036; color: #fff; }
+  #install[hidden] { display: none; }
   #msg:not(:empty) { margin: 0 0 8px; color: #b3261e; font-weight: 700; }
   #msg:empty { display: none; }
   @media print {
     @page { margin: 0; }
     body { background: #fff; }
-    header, form, h2, footer { display: none; }
+    header, #install, form, h2, footer { display: none; }
     main { max-width: none; padding: 0; }
     canvas { border: 0; width: 100vw; height: auto; max-height: 99vh; object-fit: contain; }
   }
@@ -45,6 +50,7 @@
 </head>
 <body>
 <header><h1>NS Engineers Invoice</h1><button type="button" id="new">New invoice</button></header>
+<button type="button" id="install" hidden>Install app on this phone</button>
 <main>
   <form id="form" autocomplete="off">
     <label>Customer <input name="name"></label>
@@ -260,6 +266,13 @@ $('add').onclick = () => { addRow(blank().items[0]); update(); $('items').lastEl
 $('items').onclick = e => { if (e.target.matches('.del')) { e.target.closest('.item').remove(); update(); } };
 form.oninput = update;
 form.onsubmit = e => e.preventDefault();
+
+// ---- install as an app (Android Chrome offers this event; it builds and installs the APK) ----
+let installer;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installer = e; $('install').hidden = false; });
+addEventListener('appinstalled', () => { $('install').hidden = true; });
+$('install').onclick = () => { $('install').hidden = true; installer.prompt(); };
+navigator.serviceWorker?.register('sw.js');
 
 let saved; try { saved = JSON.parse(localStorage.getItem(KEY)); } catch {}
 header.onload = () => draw(read());
