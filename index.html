@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#003366">
+<title>NS Engineers Invoice</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Carlito:ital,wght@0,400;0,700;1,400;1,700&display=swap">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #eef2f6; color: #14212e; font: 17px/1.4 Carlito, Calibri, sans-serif; }
+  header { background: #036; color: #fff; padding: 14px 16px; display: flex; justify-content: space-between; align-items: center; }
+  h1 { font-size: 20px; margin: 0; }
+  h2 { font-size: 18px; margin: 24px 0 8px; color: #036; }
+  main { max-width: 640px; margin: auto; padding: 16px 16px 32px; }
+  label { display: block; font-weight: 700; margin-bottom: 12px; }
+  input, textarea { display: block; width: 100%; margin-top: 4px; padding: 11px; font: inherit; font-weight: 400; color: inherit;
+    background: #fff; border: 1px solid #8295a8; border-radius: 6px; min-height: 48px; }
+  textarea { resize: vertical; field-sizing: content; }
+  button { font: inherit; font-weight: 700; min-height: 48px; padding: 0 16px; border-radius: 6px; border: 1px solid #036; background: #fff; color: #036; cursor: pointer; }
+  :focus-visible { outline: 3px solid #f0a020; outline-offset: 1px; }
+  .item { background: #fff; border: 1px solid #c5d0db; border-radius: 8px; padding: 12px; margin-bottom: 12px; }
+  .nums { display: grid; grid-template-columns: 80px 1fr auto; gap: 10px; align-items: end; }
+  .nums label { margin: 0; }
+  .del { border-color: #b3261e; color: #b3261e; }
+  #add { width: 100%; border-style: dashed; }
+  canvas { display: block; width: 100%; background: #fff; border: 1px solid #c5d0db; }
+  footer { position: sticky; bottom: 0; background: #fff; border-top: 1px solid #c5d0db; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); }
+  footer > div { max-width: 608px; margin: auto; }
+  .total { display: flex; justify-content: space-between; font-weight: 700; margin-bottom: 8px; }
+  .btns { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; }
+  #send { background: #0b6b3a; border-color: #0b6b3a; color: #fff; }
+  #msg:not(:empty) { margin: 0 0 8px; color: #b3261e; font-weight: 700; }
+  #msg:empty { display: none; }
+  @media print {
+    @page { margin: 0; }
+    body { background: #fff; }
+    header, form, h2, footer { display: none; }
+    main { max-width: none; padding: 0; }
+    canvas { border: 0; width: 100vw; height: auto; max-height: 99vh; object-fit: contain; }
+  }
+</style>
+</head>
+<body>
+<header><h1>NS Engineers Invoice</h1><button type="button" id="new">New invoice</button></header>
+<main>
+  <form id="form" autocomplete="off">
+    <label>Customer <input name="name"></label>
+    <label>Date <input name="date" type="date"></label>
+    <label>Job heading (optional) <textarea name="heading" rows="1"></textarea></label>
+    <h2>Items</h2>
+    <div id="items"></div>
+    <button type="button" id="add">+ Add item</button>
+    <h2>Notes under the items (optional)</h2>
+    <textarea name="notes" rows="3" aria-label="Notes under the items"></textarea>
+  </form>
+  <h2>Preview</h2>
+  <canvas id="page" role="img" aria-label="Preview of the invoice"></canvas>
+</main>
+<footer><div>
+  <p id="msg" role="status"></p>
+  <div class="total"><span>Total amount</span><span id="total"></span></div>
+  <div class="btns">
+    <button type="button" id="send">Send on WhatsApp</button>
+    <button type="button" id="save">Save</button>
+    <button type="button" id="print">Print</button>
+  </div>
+</div></footer>
+
+<template id="row">
+  <div class="item">
+    <label>Description <textarea class="d" rows="1"></textarea></label>
+    <div class="nums">
+      <label>Qty <input class="q" type="number" step="any" inputmode="decimal"></label>
+      <label>Price (Rs.) <input class="r" type="number" step="any" inputmode="decimal"></label>
+      <button type="button" class="del">Remove</button>
+    </div>
+  </div>
+</template>
+
+<script>
+const $ = id => document.getElementById(id), form = $('form'), cv = $('page'), ctx = cv.getContext('2d');
+const KEY = 'ns-invoice';
+const blank = () => ({
+  name: 'Mr. ', date: new Date().toLocaleDateString('en-CA'),
+  heading: 'For installation of inverter type Air conditioners',
+  notes: 'For installation;\nUsing copper tubes, wires, insulation materials, vacuuming and charging gas.',
+  items: [{ d: '', q: '1', r: '' }],
+});
+
+// ---- money (whole cents, so totals never drift) ----
+const cents = i => Math.round((+(+i.q * +i.r * 100).toFixed(4)));
+const money = c => (c / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+console.assert(cents({ q: '3', r: '0.1' }) === 30 && cents({ q: '1', r: '1.005' }) === 101 && money(3200000) === '32,000.00', 'money check failed');
+
+// ---- form <-> data ----
+function addRow(i) {
+  const row = $('row').content.cloneNode(true);
+  for (const k of ['d', 'q', 'r']) row.querySelector('.' + k).value = i[k];
+  $('items').append(row);
+}
+function fill(s) {
+  for (const k of ['name', 'date', 'heading', 'notes']) form.elements[k].value = s[k];
+  $('items').replaceChildren();
+  s.items.forEach(addRow);
+  update();
+}
+const read = () => ({
+  ...Object.fromEntries(['name', 'date', 'heading', 'notes'].map(k => [k, form.elements[k].value])),
+  items: [...document.querySelectorAll('.item')].map(e => ({
+    d: e.querySelector('.d').value, q: e.querySelector('.q').value, r: e.querySelector('.r').value })),
+});
+const used = s => s.items.filter(i => i.d.trim() || i.r);
+
+// ---- the page: positions in points, measured from the original Word file ----
+const COL = [44.1, 88.75, 384.1, 423.3, 502.45, 581.6], LINE = 13.43, W = 612;
+const header = new Image();
+const font = (size, style = 'italic') => ctx.font = `${style} ${size}px Carlito, Calibri, sans-serif`;
+
+function wrap(text, width) {
+  const out = [];
+  for (const para of text.trim().split('\n')) {
+    let line = '';
+    for (const word of para.split(/(?<=\s)/)) {
+      if (ctx.measureText((line + word).trimEnd()).width <= width) { line += word; continue; }
+      if (line) out.push(line.trimEnd());
+      line = '';
+      for (const ch of word) {               // a single word wider than the column
+        if (ctx.measureText(line + ch).width > width) { out.push(line); line = ''; }
+        line += ch;
+      }
+    }
+    out.push(line.trimEnd());
+  }
+  return out;
+}
+
+function draw(s) {
+  const items = used(s), descW = COL[2] - COL[1] - 10.8;
+  // lay out the table body as numbered lines, same spacing as the original
+  let n = 1; const lines = [];
+  if (s.heading.trim()) {
+    font(11, 'italic bold');
+    for (const t of wrap(s.heading, descW)) lines.push({ n: n++, d: t, head: true });
+    n += 2;
+  }
+  font(11);
+  items.forEach((i, k) => {
+    wrap(i.d, descW).forEach((t, j) => lines.push(j ? { n: n++, d: t } : { n: n++, d: t, i, no: k + 1 }));
+    n++;
+  });
+  if (s.notes.trim()) for (const t of wrap(s.notes, descW)) lines.push({ n: n++, d: t });
+
+  const top = 229.9, body = top + 27.6, end = body + Math.max(206.4, (n + 1) * LINE), bottom = end + 21;
+  // ponytail: a very long invoice makes one taller page (prints shrunk to fit); add real page breaks if he needs 13+ items often
+  const H = Math.ceil(Math.max(792, bottom + 140)), S = Math.min(4, Math.sqrt(16e6 / (W * H)));
+  cv.width = Math.round(W * S); cv.height = Math.round(H * S);
+  ctx.scale(S, S);
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+  if (header.naturalWidth) ctx.drawImage(header, 0, 0, W, 160);
+  ctx.fillStyle = ctx.strokeStyle = '#000'; ctx.lineWidth = .5;
+
+  const put = (t, x, y, align = 'left', max) => { ctx.textAlign = align; ctx.fillText(t, x, y, max); };
+  const under = (x, y, w) => ctx.fillRect(x, y + 1.2, w, .8);
+  const rule = (x1, y1, x2, y2) => { ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); };
+  const mid = c => (COL[c] + COL[c + 1]) / 2, right = c => COL[c + 1] - 5.4;
+
+  font(12, 'italic bold');
+  put(s.name.trim(), 51.4, 182.4, 'left', 405);
+  put(s.date.split('-').reverse().join('.'), 470.6, 182.4);
+  put('INVOICE', 299.25, 211.7, 'center');
+  const tw = ctx.measureText('INVOICE').width; under(299.25 - tw / 2, 211.7, tw);
+
+  for (const y of [top, body, end, bottom]) rule(COL[0], y, COL[5], y);
+  COL.forEach((x, c) => rule(x, top, x, c && c < 4 ? end : bottom));
+
+  font(11, 'bold');
+  [['Item', 'No'], ['Description'], ['No of', 'Units'], ['Rate'], ['Amount']].forEach((h, c) =>
+    h.forEach((t, j) => put(t, mid(c), top + 10.8 + j * LINE, 'center')));
+  font(11, 'italic bold');
+  put('(Rs.)', mid(4), top + 10.8 + LINE, 'center');
+
+  for (const l of lines) {
+    const y = body + 10.8 + l.n * LINE;
+    font(11, l.head ? 'italic bold' : 'italic');
+    put(l.d, COL[1] + 5.4, y);
+    if (l.head) under(COL[1] + 5.4, y, ctx.measureText(l.d).width);
+    if (!l.i) continue;
+    put(String(l.no).padStart(2, '0'), mid(0), y, 'center');
+    put(l.i.q.padStart(2, '0'), mid(2), y, 'center', 34);
+    if (l.i.r) {
+      put(money(Math.round(l.i.r * 100)), right(3), y, 'right', 69);
+      put(money(cents(l.i)), right(4), y, 'right', 69);
+    }
+  }
+  const total = money(items.reduce((t, i) => t + cents(i), 0));
+  font(11, 'italic bold');
+  put('Total   amount', 355.5, end + 10.8);
+  put(total, right(4), end + 10.8, 'right', 69);
+  $('total').textContent = 'Rs. ' + total;
+
+  font(12);
+  put('Thank you,', 49.5, bottom + 40.9);
+  put('Yours Sincerely,', 49.5, bottom + 55.6);
+  put('.......................', 49.5, bottom + 100);
+}
+
+function update() {
+  const s = read();
+  try { localStorage.setItem(KEY, JSON.stringify(s)); } catch {}
+  $('msg').textContent = '';
+  draw(s);
+}
+
+// ---- PDF: one page holding the preview picture, so it always matches what he sees ----
+function pdfFile() {
+  const s = read(), jpg = atob(cv.toDataURL('image/jpeg', .92).split(',')[1]);
+  const h = (W * cv.height / cv.width).toFixed(2), paint = `q ${W} 0 0 ${h} 0 0 cm /I Do Q`;
+  const objs = [
+    '<</Type/Catalog/Pages 2 0 R>>',
+    '<</Type/Pages/Kids[3 0 R]/Count 1>>',
+    `<</Type/Page/Parent 2 0 R/MediaBox[0 0 ${W} ${h}]/Resources<</XObject<</I 4 0 R>>>>/Contents 5 0 R>>`,
+    `<</Type/XObject/Subtype/Image/Width ${cv.width}/Height ${cv.height}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${jpg.length}>>\nstream\n${jpg}\nendstream`,
+    `<</Length ${paint.length}>>\nstream\n${paint}\nendstream`,
+  ];
+  let out = '%PDF-1.4\n', xref = `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+  objs.forEach((o, i) => { xref += String(out.length).padStart(10, '0') + ' 00000 n \n'; out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  out += `${xref}trailer\n<</Size ${objs.length + 1}/Root 1 0 R>>\nstartxref\n${out.length}\n%%EOF`;
+  const who = s.name.replace(/[^\p{L}\p{M}\p{N} ]/gu, '').trim();
+  return new File([Uint8Array.from(out, c => c.charCodeAt(0))], `NS Engineers Invoice ${who} ${s.date}.pdf`.replace(/\s+/g, ' '), { type: 'application/pdf' });
+}
+function savePdf(f) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(f); a.download = f.name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+function ready() {
+  const items = used(read());
+  const bad = !items.length ? 'Add an item first.' : items.some(i => !i.d.trim() || !i.r || !+i.q) ? 'Every item needs a description, qty and price.' : '';
+  $('msg').textContent = bad;
+  return !bad;
+}
+
+$('send').onclick = async () => {
+  if (!ready()) return;
+  const f = pdfFile();
+  if (navigator.canShare?.({ files: [f] })) {
+    try { return await navigator.share({ files: [f] }); }
+    catch (e) { if (e.name === 'AbortError') return; }
+  }
+  savePdf(f);
+  $('msg').textContent = 'PDF saved. Open WhatsApp and attach it from your downloads.';
+};
+$('save').onclick = () => ready() && savePdf(pdfFile());
+$('print').onclick = () => ready() && print();
+$('new').onclick = () => confirm('Clear this invoice and start a new one?') && fill(blank());
+$('add').onclick = () => { addRow(blank().items[0]); update(); $('items').lastElementChild.querySelector('.d').focus(); };
+$('items').onclick = e => { if (e.target.matches('.del')) { e.target.closest('.item').remove(); update(); } };
+form.oninput = update;
+form.onsubmit = e => e.preventDefault();
+
+let saved; try { saved = JSON.parse(localStorage.getItem(KEY)); } catch {}
+header.onload = () => draw(read());
+header.src = 'header.png';
+fill(saved || blank());
+Promise.all(['italic', 'bold', 'italic bold'].map(s => document.fonts.load(`${s} 12px Carlito`))).then(() => draw(read()));
+</script>
+</body>
+</html>
